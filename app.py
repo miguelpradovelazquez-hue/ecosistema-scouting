@@ -345,12 +345,20 @@ def calcular_puntajes(df: pd.DataFrame) -> pd.DataFrame:
         columnas_z.append(f"z_{canonica}")
 
     df["indice"] = df[columnas_z].mean(axis=1, skipna=True)
-    # Completitud del perfil: cuántas de las pruebas activas tiene
-    # cada participante. Un perfil incompleto se marca en el tablero;
-    # su Índice promedia solo las pruebas con dato (nunca se rellena
+    # Completitud del perfil: cuántas de las 5 pruebas del ecosistema
+    # tiene cada participante, entren o no al Índice. Una prueba sin
+    # datos en todo el grupo (p. ej. la dinamometría si no se consiguió
+    # el aparato) no puede aportar Z, pero el perfil se marca
+    # incompleto igual: la limitación queda visible, no escondida.
+    # El Índice promedia solo las pruebas con dato (nunca se rellena
     # un faltante con la media del grupo).
-    df["n_pruebas"] = df[columnas_z].notna().sum(axis=1)
-    df["n_activas"] = len(columnas_z)
+    esperadas = [
+        canonica
+        for canonica, _, _ in PRUEBAS
+        if canonica != "potencia_metabolica" or INCLUIR_POTENCIA_METABOLICA
+    ]
+    df["n_pruebas"] = df[esperadas].notna().sum(axis=1)
+    df["n_activas"] = len(esperadas)
     df["perfil_completo"] = df["n_pruebas"] == df["n_activas"]
     df = df.sort_values("indice", ascending=False).reset_index(drop=True)
     df.insert(0, "posicion", range(1, len(df) + 1))
@@ -452,12 +460,44 @@ def main() -> None:
         return
 
     if len(datos) < 2:
-        st.info("Se necesitan al menos 2 participantes para calcular puntajes Z.")
+        st.info(
+            "Se necesitan al menos 2 participantes para calcular puntajes Z. "
+            "Abajo se muestran los valores ya capturados; el ranking y el "
+            "radar aparecen en cuanto entre el segundo participante."
+        )
+        if not datos.empty:
+            st.subheader("Valores medidos")
+            columnas = ["nombre"] + [
+                canonica
+                for canonica, _, _ in PRUEBAS
+                if canonica in datos.columns and datos[canonica].notna().any()
+            ]
+            for extra in ("metodo_fuerza", "metodo_potencia", "potencia_sts"):
+                if extra in datos.columns and datos[extra].notna().any():
+                    columnas.append(extra)
+            renombres = {"nombre": "Participante", "metodo_fuerza": "Método fuerza",
+                         "metodo_potencia": "Método potencia",
+                         "potencia_sts": "Potencia STS (W/kg, respaldo)"}
+            renombres.update({c: e for c, e, _ in PRUEBAS})
+            tabla = datos[columnas].rename(columns=renombres)
+            numericas = [c for c in tabla.columns
+                         if c not in ("Participante", "Método fuerza", "Método potencia")]
+            st.dataframe(
+                tabla.style.format({c: "{:.2f}" for c in numericas}, na_rep="Sin dato"),
+                use_container_width=True, hide_index=True,
+            )
+            st.caption(
+                "La fuerza (N/kg) puede ser estimada con Samozino/Jiménez-Reyes "
+                "desde el CMJ y la distancia de empuje, y la potencia metabólica "
+                "estimada con el Chester Step Test; las columnas de método dicen "
+                "cuál es cuál. Un dato faltante se muestra como «Sin dato»: nunca "
+                "se rellena con un valor inventado."
+            )
         return
 
     activas = pruebas_activas(datos)
     ranking = calcular_puntajes(datos)
-    etiquetas = {canonica: etiqueta for canonica, etiqueta, _ in activas}
+    etiquetas = {canonica: etiqueta for canonica, etiqueta, _ in PRUEBAS}
 
     # Avisos de calidad de datos: perfiles incompletos y métodos de
     # fuerza mezclados. Se muestran antes del ranking para que nadie
@@ -538,7 +578,12 @@ def main() -> None:
     )
 
     st.subheader("Valores medidos")
-    columnas_valores = ["nombre"] + [c for c, _, _ in activas]
+    # Todas las pruebas del ecosistema, también las que aún no entran
+    # al Índice: una columna en «Sin dato» muestra la limitación en
+    # vez de esconderla.
+    columnas_valores = ["nombre"] + [
+        c for c, _, _ in PRUEBAS if c in ranking.columns
+    ]
     if "metodo_fuerza" in ranking.columns:
         columnas_valores.append("metodo_fuerza")
     if "metodo_potencia" in ranking.columns:
